@@ -1,0 +1,13 @@
+[Unit]
+Description=CI master (Cloudflare queue -> slaves)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ci
+ExecStart=/usr/local/bin/ci-master -config /etc/ci/master.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

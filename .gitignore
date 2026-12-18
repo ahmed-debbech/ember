@@ -1,0 +1,7 @@
+/bin/
+master.json
+slave.json
+*.env
+cloudflare/.terraform/
+cloudflare/*.tfstate*
+cloudflare/terraform.tfvars

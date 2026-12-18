@@ -1,0 +1,10 @@
+{
+  "listen": ":8080",
+  "github_token": "github_pat_...",
+  "runner_template_dir": "/opt/actions-runner/template",
+  "runners_dir": "/opt/actions-runner/jobs",
+  "max_runners": 2,
+  "labels": ["self-hosted"],
+  "runner_group_id": 1,
+  "job_timeout_minutes": 60
+}

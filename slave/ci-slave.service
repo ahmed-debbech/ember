@@ -1,0 +1,14 @@
+[Unit]
+Description=CI slave (starts GitHub Actions JIT runners)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ci
+ExecStart=/usr/local/bin/ci-slave -config /etc/ci/slave.json
+Restart=always
+RestartSec=5
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
