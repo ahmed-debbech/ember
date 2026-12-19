@@ -154,7 +154,7 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 		// killed (timeout) it is still registered, so clean it up.
 		deleteRunner(job.Repo, runnerID)
 		if err := os.RemoveAll(dir); err != nil {
-			log.Printf("remove %s: %v", dir, err)
+			log.Printf("remove %s: %v (did a job container run as root? use `options: --user <ci uid>`)", dir, err)
 		}
 		log.Printf("%s@%.7s: runner %s finished, removed %s", job.Repo, job.SHA, name, dir)
 	}()
@@ -190,7 +190,9 @@ func cleanupLeftovers() {
 		dir := filepath.Join(cfg.RunnersDir, e.Name())
 		if _, err := os.Stat(filepath.Join(dir, markerFile)); err == nil {
 			log.Printf("removing leftover runner folder %s", dir)
-			os.RemoveAll(dir)
+			if err := os.RemoveAll(dir); err != nil {
+				log.Printf("remove %s: %v", dir, err)
+			}
 		}
 	}
 }
