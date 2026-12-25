@@ -48,7 +48,7 @@ var (
 )
 
 func main() {
-	configPath := flag.String("config", "master.json", "path to config file")
+	configPath := flag.String("config", "ci-master.json", "path to config file")
 	flag.Parse()
 
 	data, err := os.ReadFile(*configPath)

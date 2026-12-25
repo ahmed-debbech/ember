@@ -29,7 +29,7 @@ Run `make build` to get `bin/ci-master` and `bin/ci-slave`. Both are static Go b
 ## How it works
 
 1. **Worker:** verifies `X-Hub-Signature-256` and ignores everything except pushes to the default branch. For those it enqueues `{repo, ref, sha, delivery}`.
-2. **Master:** pulls messages and looks up the slave for `repo` in `master.json`, then `POST`s the job to the slave's `/run`.
+2. **Master:** pulls messages and looks up the slave for `repo` in `ci-master.json`, then `POST`s the job to the slave's `/run`.
    * **2xx:** the message is acked (done).
    * **Error or 503:** the message is retried 30 s later, up to 20 times.
    * **Unknown repo:** the message is dropped.
@@ -53,7 +53,7 @@ terraform init && terraform apply
 
 * **`account_id`:** the 32-character hex in the dashboard URL (`dash.cloudflare.com/<account_id>/...`).
 * **`github_webhook_secret`:** any random string, e.g. from `openssl rand -hex 32`.
-* **Outputs:** `queue_id` goes into `master.json`. The Worker URL is `https://ci-webhook.<your-subdomain>.workers.dev`.
+* **Outputs:** `queue_id` goes into `ci-master.json`. The Worker URL is `https://ci-webhook.<your-subdomain>.workers.dev`.
 
 Keep `terraform.tfstate` safe and out of git, because it contains the webhook secret.
 
@@ -75,51 +75,57 @@ In each repo (or once at org level), go to *Settings → Webhooks → Add webhoo
 
 The first `ping` should show **200 pong** under *Recent Deliveries*.
 
-### 4. Slaves (B, C)
+### 4. Slaves
 
-The host needs Docker and the runner only; build tools come from the job's container image (see step 6). Give `ci` the **same uid (1001) on every slave**, so workflows can use `--user 1001`.
+Everything lives in the `ci` user's home: the binary, the unit file, the config and the runner folders. The host only needs Docker; build tools come from the job's container image (see step 6). Give `ci` the **same uid (1001) on every slave**, so workflows can use `--user 1001`.
 
 ```bash
 sudo useradd -m -u 1001 -s /bin/bash ci && sudo usermod -aG docker ci
-sudo mkdir -p /opt/actions-runner/{template,jobs} /etc/ci && sudo chown -R ci /opt/actions-runner
+
+# From the repo, after `make build`:
+sudo install -o ci -g ci bin/ci-slave slave/ci-slave.service slave/slave.example.json /home/ci/
+sudo install -o ci -g ci -m 600 /home/ci/slave.example.json /home/ci/ci-slave.json   # then edit it
 
 # Runner template: extract once, never run config.sh in it
+sudo -u ci mkdir -p /home/ci/actions-runner/{template,jobs}
 V=$(curl -s https://api.github.com/repos/actions/runner/releases/latest | grep -oP '"tag_name": "v\K[^"]+')
 curl -L https://github.com/actions/runner/releases/download/v$V/actions-runner-linux-x64-$V.tar.gz \
-  | sudo -u ci tar xz -C /opt/actions-runner/template
-sudo /opt/actions-runner/template/bin/installdependencies.sh
+  | sudo -u ci tar xz -C /home/ci/actions-runner/template
+sudo /home/ci/actions-runner/template/bin/installdependencies.sh
 
-# Slave
-sudo cp ci-slave /usr/local/bin/
-sudo install -o ci -m 600 slave.example.json /etc/ci/slave.json   # then edit it
-sudo cp ci-slave.service /etc/systemd/system/
+sudo ln -s /home/ci/ci-slave.service /lib/systemd/system/ci-slave.service
 sudo systemctl daemon-reload && sudo systemctl enable --now ci-slave
 curl localhost:8080/healthz
 ```
 
-| `slave.json` | Default | |
+| `ci-slave.json` | Default | |
 |---|---|---|
 | `github_token` | — | The PAT from step 2 (required) |
 | `max_runners` | `2` | Maximum number of jobs running in parallel; extra jobs get a 503 and are retried |
 | `labels` | `self-hosted, linux, x64` | Must cover the workflow's `runs-on` |
 | `job_timeout_minutes` | `60` | The runner is killed after this, whether it's busy or idle |
-| `runner_template_dir` | `/opt/actions-runner/template` | |
-| `runners_dir` | `/opt/actions-runner/jobs` | Per-job folders are created and deleted here |
+| `runner_template_dir` | `/home/ci/actions-runner/template` | |
+| `runners_dir` | `/home/ci/actions-runner/jobs` | Per-job folders are created and deleted here |
 | `listen` | `:8080` | |
 | `github_api_url` | `https://api.github.com` | Change for GitHub Enterprise Server |
 | `runner_group_id` | `1` | |
 
-### 5. Master (A)
+### 5. Master
+
+Same layout as the slaves, in `/home/ci`:
 
 ```bash
-sudo useradd -m -s /bin/bash ci && sudo mkdir -p /etc/ci
-sudo cp ci-master /usr/local/bin/
-sudo install -o ci -m 600 master.example.json /etc/ci/master.json   # then edit it
-sudo cp ci-master.service /etc/systemd/system/
+sudo useradd -m -s /bin/bash ci
+
+# From the repo, after `make build`:
+sudo install -o ci -g ci bin/ci-master master/ci-master.service master/master.example.json /home/ci/
+sudo install -o ci -g ci -m 600 /home/ci/master.example.json /home/ci/ci-master.json   # then edit it
+
+sudo ln -s /home/ci/ci-master.service /lib/systemd/system/ci-master.service
 sudo systemctl daemon-reload && sudo systemctl enable --now ci-master
 ```
 
-| `master.json` | Default | |
+| `ci-master.json` | Default | |
 |---|---|---|
 | `account_id`, `queue_id`, `api_token` | — | Required |
 | `slaves` | — | `"owner/repo": "http://10.0.0.11:8080"`. `"*"` is the fallback. Matching is case-sensitive. |
@@ -166,23 +172,3 @@ jobs:
 | Worker | Cloudflare dashboard → *Workers & Pages → ci-webhook → Observability* (one JSON line per request), or `npx wrangler tail ci-webhook` |
 | Master / slave | `journalctl -fu ci-master` / `journalctl -fu ci-slave` |
 | Webhook deliveries | GitHub → *Settings → Webhooks → Recent Deliveries* (with Redeliver) |
-
-## Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| The delivery gets a 401 | The webhook secret doesn't match. Use *Change secret* on the webhook, then *Redeliver*. |
-| The master logs `poll error: 401/403` | The master's token needs **Queues: Edit**. |
-| `no slave configured for X` | Add the repo, or `"*"`, to `slaves`. |
-| `jit config: 403/404` | The PAT lacks Administration access to that repo. |
-| A runner starts but the job stays *Queued* | `runs-on` doesn't match `labels`. |
-| `remove ...: permission denied` | A job's container ran as root. Add `--user 1001`, then `sudo rm -rf /opt/actions-runner/jobs/*`. |
-| Docker `permission denied` inside a job | Add `ci` to the `docker` group and restart `ci-slave`. |
-
-## Cost
-
-Everything fits in Cloudflare's free plan:
-* **Worker:** 100k requests a day.
-* **Queues:** 10k operations a day, about 3 per push.
-
-Cloudflare's docs don't say whether a poll that finds no messages counts as an operation. If it does, raise `poll_interval_seconds` to 15. Check the queue's metrics after the first day.

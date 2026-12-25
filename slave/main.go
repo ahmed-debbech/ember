@@ -52,7 +52,7 @@ var (
 )
 
 func main() {
-	configPath := flag.String("config", "slave.json", "path to config file")
+	configPath := flag.String("config", "ci-slave.json", "path to config file")
 	flag.Parse()
 
 	data, err := os.ReadFile(*configPath)
@@ -66,10 +66,10 @@ func main() {
 		log.Fatal("github_token is required")
 	}
 	if cfg.RunnerTemplate == "" {
-		cfg.RunnerTemplate = "/opt/actions-runner/template"
+		cfg.RunnerTemplate = "/home/ci/actions-runner/template"
 	}
 	if cfg.RunnersDir == "" {
-		cfg.RunnersDir = "/opt/actions-runner/jobs"
+		cfg.RunnersDir = "/home/ci/actions-runner/jobs"
 	}
 	if cfg.MaxRunners == 0 {
 		cfg.MaxRunners = 2

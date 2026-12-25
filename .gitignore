@@ -1,7 +1,8 @@
 /bin/
-master.json
-slave.json
+ci-master.json
+ci-slave.json
 *.env
 cloudflare/.terraform/
 cloudflare/*.tfstate*
 cloudflare/terraform.tfvars
+hello-example

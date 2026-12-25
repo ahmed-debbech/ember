@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 User=ci
-ExecStart=/usr/local/bin/ci-slave -config /etc/ci/slave.json
+ExecStart=/home/ci/ci-slave -config /home/ci/ci-slave.json
 Restart=always
 RestartSec=5
 KillMode=control-group

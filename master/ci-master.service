@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 User=ci
-ExecStart=/usr/local/bin/ci-master -config /etc/ci/master.json
+ExecStart=/home/ci/ci-master -config /home/ci/ci-master.json
 Restart=always
 RestartSec=5
 

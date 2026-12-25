@@ -1,5 +1,5 @@
 output "queue_id" {
-  description = "Put this in master.json as queue_id"
+  description = "Put this in ci-master.json as queue_id"
   value       = cloudflare_queue.jobs.queue_id
 }
 
