@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <title>Ember</title>
+  <defs>
+    <linearGradient id="flame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbbf24"/>
+      <stop offset="1" stop-color="#ea580c"/>
+    </linearGradient>
+  </defs>
+
+  <!-- night sky: your private network -->
+  <circle cx="100" cy="100" r="96" fill="#0f172a"/>
+
+  <!-- the cloud (GitHub webhook + Cloudflare queue) -->
+  <g fill="#e2e8f0">
+    <circle cx="88" cy="50" r="12"/>
+    <circle cx="104" cy="44" r="15"/>
+    <circle cx="119" cy="52" r="10"/>
+    <rect x="76" y="50" width="53" height="12" rx="6"/>
+  </g>
+
+  <!-- the spark falling from the cloud -->
+  <line x1="100" y1="70" x2="100" y2="90" stroke="#fbbf24" stroke-width="3"
+        stroke-linecap="round" stroke-dasharray="2 6"/>
+
+  <!-- the ember: a one-job runner that lights up, then goes out -->
+  <path d="M100 96 C118 120 134 133 134 149 A34 34 0 0 1 66 149 C66 133 82 120 100 96 Z"
+        fill="url(#flame)"/>
+  <path d="M100 128 C108 140 116 147 116 155 A16 16 0 0 1 84 155 C84 147 92 140 100 128 Z"
+        fill="#fde68a"/>
+</svg>

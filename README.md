@@ -1,6 +1,13 @@
-# selfhosted-runner
+<p align="center">
+  <img src="logo.svg" alt="Ember logo" width="160">
+</p>
 
-On-demand GitHub Actions runners on machines that aren't reachable from the internet.
+<h1 align="center">Ember</h1>
+
+<p align="center">
+  <b>On-demand GitHub Actions runners for machines the internet can't reach.</b><br>
+  A push sends a spark through the cloud; a one-job runner lights up on your hardware, then goes out.
+</p>
 
 A push to a repo's default branch triggers a GitHub webhook. A Cloudflare Worker turns it into a queue message. A **master** on your network pulls the message and asks the right **slave** to start a one-job GitHub runner.
 
