@@ -151,6 +151,7 @@ on:
 
 jobs:
   build:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: [self-hosted]
     container:
       image: golang:1.24
@@ -164,12 +165,24 @@ jobs:
 * **Images:** prefer Debian- or Ubuntu-based ones. Put extra tools in your own image rather than `apt-get` during the job.
 * **Jobs that run Docker themselves** (`docker build`, deploys): leave out `container:`, so they use the host's Docker.
 
+## Security: master only, no forks
+
+The Worker only queues pushes to the default branch, and pushes to forks never reach your webhook. The risk is a **fork pull request**: it can bring its own workflow with `runs-on: [self-hosted]`, and grab a runner that is idle, waiting for a job.
+
+1. **Prefer private repos.** Forks are then limited to people with access, and fork PR workflows are off by default. Keep *Settings → Actions → General → "Run workflows from fork pull requests"* unchecked.
+2. **Public repos:** set *Settings → Actions → General → Approval for running fork pull request workflows* to **"Require approval for all external contributors"**, and read the change before you approve.
+3. **Protect `master`** with a ruleset: pull request with review required, no force pushes. Only reviewed code reaches the one branch that starts runners.
+4. **The `if:` guard** in the workflow above stops mistakes (e.g. someone adding a `pull_request:` trigger). It doesn't stop an attacker, who can edit it in their PR.
+5. **Keep `job_timeout_minutes` low**, so idle runners don't wait long.
+
+1 or 2, plus 3, is what actually protects you.
+
 ## Limitations
 
 * **One runner per push.** A runner takes one job, so a push that starts several jobs (`needs:`, a matrix, or several workflows) runs only the first. The fix is to enqueue GitHub's `workflow_job` (queued) event instead of `push`; only `worker.js` would change.
 * **Idle runners.** If a push starts no matching job, its runner idles until `job_timeout_minutes`.
 * **No cache between jobs** other than the Docker images on the host.
-* **Trusted repos only.** `ci` is in the `docker` group, which is effectively root on the host. Don't run jobs from fork PRs.
+* **Trusted repos only.** `ci` is in the `docker` group, which is effectively root on the host. See [Security](#security-master-only-no-forks).
 * **No auth between master and slave.** Keep port 8080 on a private network.
 
 ## Logs
