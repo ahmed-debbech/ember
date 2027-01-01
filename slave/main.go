@@ -212,7 +212,7 @@ func createRunnerDir(dir string, job Job) error {
 // this binary with -check-job; a non-zero exit makes GitHub mark the job
 // failed, and nothing from it runs. The script lives on this host, so a
 // workflow can't change it.
-const hookFile = "ember-job-started.sh"
+const hookFile = "firefly-job-started.sh"
 
 // checkJob decides whether the job the runner got may run. Allowed:
 //   - push and workflow_dispatch (only people with write access can do those)
@@ -255,10 +255,10 @@ func checkJob(repo string) int {
 
 	desc := fmt.Sprintf("event=%s repo=%s ref=%s", event, jobRepo, os.Getenv("GITHUB_REF"))
 	if refused != "" {
-		fmt.Printf("ember: refused job (%s): %s\n", desc, refused)
+		fmt.Printf("firefly: refused job (%s): %s\n", desc, refused)
 		return 1
 	}
-	fmt.Printf("ember: job allowed (%s)\n", desc)
+	fmt.Printf("firefly: job allowed (%s)\n", desc)
 	return 0
 }
 

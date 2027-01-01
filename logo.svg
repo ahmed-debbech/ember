@@ -1,30 +1,61 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
-  <title>Ember</title>
+  <title>Firefly</title>
   <defs>
-    <linearGradient id="flame" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#fbbf24"/>
-      <stop offset="1" stop-color="#ea580c"/>
-    </linearGradient>
+    <radialGradient id="halo">
+      <stop offset="0" stop-color="#d9f99d" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#d9f99d" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.4" cy="0.6" r="0.7">
+      <stop offset="0" stop-color="#fbffc2"/>
+      <stop offset="1" stop-color="#a3e635"/>
+    </radialGradient>
   </defs>
 
-  <!-- night sky: your private network -->
-  <circle cx="100" cy="100" r="96" fill="#0f172a"/>
+  <!-- night: your private network -->
+  <rect width="200" height="200" rx="44" fill="#10213a"/>
 
-  <!-- the cloud (GitHub webhook + Cloudflare queue) -->
-  <g fill="#e2e8f0">
-    <circle cx="88" cy="50" r="12"/>
-    <circle cx="104" cy="44" r="15"/>
-    <circle cx="119" cy="52" r="10"/>
-    <rect x="76" y="50" width="53" height="12" rx="6"/>
+  <g transform="translate(-10 6)">
+  <!-- light around the tail -->
+  <circle cx="82" cy="126" r="62" fill="url(#halo)"/>
+  <g fill="#d9f99d">
+    <circle cx="44" cy="150" r="3"/>
+    <circle cx="38" cy="112" r="2"/>
+    <circle cx="64" cy="168" r="2"/>
   </g>
 
-  <!-- the spark falling from the cloud -->
-  <line x1="100" y1="70" x2="100" y2="90" stroke="#fbbf24" stroke-width="3"
-        stroke-linecap="round" stroke-dasharray="2 6"/>
+  <!-- wings (behind the body) -->
+  <g fill="#eef6ff" opacity="0.5">
+    <ellipse cx="91" cy="76" rx="27" ry="10" transform="rotate(46 91 76)"/>
+    <ellipse cx="82" cy="88" rx="24" ry="9" transform="rotate(28 82 88)"/>
+  </g>
 
-  <!-- the ember: a one-job runner that lights up, then goes out -->
-  <path d="M100 96 C118 120 134 133 134 149 A34 34 0 0 1 66 149 C66 133 82 120 100 96 Z"
-        fill="url(#flame)"/>
-  <path d="M100 128 C108 140 116 147 116 155 A16 16 0 0 1 84 155 C84 147 92 140 100 128 Z"
-        fill="#fde68a"/>
+  <!-- legs -->
+  <g stroke="#eef6ff" stroke-width="4" stroke-linecap="round" fill="none">
+    <path d="M114 108 l7 11"/>
+    <path d="M106 113 l3 13"/>
+  </g>
+
+  <!-- glowing tail, with two segment lines -->
+  <ellipse cx="82" cy="126" rx="27" ry="19" transform="rotate(-45 82 126)" fill="url(#glow)"/>
+  <g stroke="#65a30d" stroke-width="3" stroke-linecap="round" opacity="0.6">
+    <path d="M78.5 108.3 L99.7 129.5"/>
+    <path d="M71.4 115.4 L92.6 136.6"/>
+  </g>
+
+  <!-- body and head -->
+  <g fill="#eef6ff">
+    <ellipse cx="110" cy="100" rx="17" ry="13" transform="rotate(-45 110 100)"/>
+    <circle cx="128" cy="82" r="16"/>
+  </g>
+
+  <!-- eye -->
+  <circle cx="133" cy="80" r="6.5" fill="#10213a"/>
+  <circle cx="135" cy="78" r="2" fill="#eef6ff"/>
+
+  <!-- curled antennae -->
+  <g stroke="#eef6ff" stroke-width="5" stroke-linecap="round" fill="none">
+    <path d="M123 68 C119 50 134 39 146 45 C154 50 151 60 143 58"/>
+    <path d="M133 67 C139 52 158 50 164 60 C168 68 160 73 155 68"/>
+  </g>
+  </g>
 </svg>

@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="logo.svg" alt="Ember logo" width="160">
+  <img src="logo.svg" alt="Firefly logo" width="160">
 </p>
 
-<h1 align="center">Ember</h1>
+<h1 align="center">Firefly</h1>
 
 <p align="center">
   <b>On-demand GitHub Actions runners for machines the internet can't reach.</b><br>
-  Every queued job sends a spark through the cloud; a one-job runner lights up on your hardware, then goes out.
+  Every queued job sends a signal through the cloud; a one-job runner lights up on your hardware, then goes dark.
 </p>
 
 When GitHub queues a job for a self-hosted runner, it sends a `workflow_job` webhook. A Cloudflare Worker turns it into a queue message. A **master** on your network pulls the message and asks the right **slave** to start a one-job GitHub runner for it.
@@ -179,7 +179,7 @@ jobs:
 
 ## Security: no forks, nothing to configure on GitHub
 
-Before any step of a job runs, the runner calls a job-started hook that the slave wrote into its folder (`ember-job-started.sh`, which runs `ci-slave -check-job`). The hook lives on your machine, so a workflow can't change it. It reads the event GitHub sends the runner and allows:
+Before any step of a job runs, the runner calls a job-started hook that the slave wrote into its folder (`firefly-job-started.sh`, which runs `ci-slave -check-job`). The hook lives on your machine, so a workflow can't change it. It reads the event GitHub sends the runner and allows:
 
 | Job triggered by | |
 |---|---|
