@@ -12,7 +12,7 @@ provider "cloudflare" {
   api_token = var.cloudflare_api_token
 }
 
-# Queue that holds "push to default branch" events.
+# Queue that holds one message per queued self-hosted GitHub job.
 resource "cloudflare_queue" "jobs" {
   account_id = var.account_id
   queue_name = var.queue_name

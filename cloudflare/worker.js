@@ -1,5 +1,6 @@
 // Cloudflare Worker: receives GitHub webhooks, verifies the signature and
-// pushes "push to default branch" events onto the JOBS queue.
+// puts every queued self-hosted job ("workflow_job" event, action "queued")
+// onto the JOBS queue. One message = one job = one runner.
 //
 // Bindings (set by Terraform):
 //   JOBS                  - queue binding
@@ -40,7 +41,7 @@ async function handle(request, env, info, reply) {
   if (info.event === "ping") {
     return reply(200, "pong");
   }
-  if (info.event !== "push") {
+  if (info.event !== "workflow_job") {
     return reply(202, `ignored event: ${info.event}`);
   }
 
@@ -60,17 +61,35 @@ async function handle(request, env, info, reply) {
     return reply(400, "payload has no repository");
   }
 
-  info.repo = payload.repository.full_name; // "owner/name"
-  info.ref = payload.ref;
-  info.sha = payload.after;
-
-  // Any branch of this repo. Forks never reach us: their pushes go to the
-  // fork's own webhooks. Tags and branch deletions are ignored.
-  if (!payload.ref || !payload.ref.startsWith("refs/heads/") || payload.deleted) {
-    return reply(202, `ignored ref: ${payload.ref}`);
+  const wj = payload.workflow_job;
+  if (payload.action !== "queued" || !wj) {
+    return reply(202, `ignored action: ${payload.action}`);
   }
 
-  const job = { repo: info.repo, ref: info.ref, sha: info.sha, delivery: info.delivery };
+  info.repo = payload.repository.full_name; // "owner/name"
+  info.job = wj.name;
+  info.branch = wj.head_branch;
+  info.sha = wj.head_sha;
+  info.labels = wj.labels || [];
+
+  // Jobs for GitHub-hosted runners (e.g. "ubuntu-latest") aren't ours.
+  if (!info.labels.some((l) => l.toLowerCase() === "self-hosted")) {
+    return reply(202, "ignored job: not self-hosted");
+  }
+
+  // The event (push, pull_request, ...) isn't in this payload, so which jobs
+  // may actually run is decided by the slave's job-started hook.
+  const job = {
+    repo: info.repo,
+    job_id: wj.id,
+    run_id: wj.run_id,
+    workflow: wj.workflow_name,
+    job: wj.name,
+    branch: wj.head_branch,
+    sha: wj.head_sha,
+    labels: info.labels,
+    delivery: info.delivery,
+  };
   // "text" content type so HTTP pull consumers get the JSON as a plain string.
   await env.JOBS.send(JSON.stringify(job), { contentType: "text" });
   return reply(202, "queued");

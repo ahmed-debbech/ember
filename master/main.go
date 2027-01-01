@@ -1,4 +1,4 @@
-// master pulls GitHub push events from a Cloudflare Queue (HTTP pull consumer)
+// master pulls queued GitHub jobs from a Cloudflare Queue (HTTP pull consumer)
 // and forwards each one to the slave machine responsible for that repo.
 package main
 
@@ -27,12 +27,12 @@ type Config struct {
 	Slaves map[string]string `json:"slaves"`
 }
 
-// Job is what the worker puts on the queue and what we send to the slave.
+// Job holds the fields of a queue message the master uses. The message itself
+// is forwarded to the slave unchanged.
 type Job struct {
-	Repo     string `json:"repo"`
-	Ref      string `json:"ref"`
-	SHA      string `json:"sha"`
-	Delivery string `json:"delivery"`
+	Repo string `json:"repo"`
+	Job  string `json:"job"`
+	SHA  string `json:"sha"`
 }
 
 type queueMessage struct {
@@ -114,7 +114,7 @@ func pollOnce() (int, error) {
 	retries := []lease{}
 
 	for _, m := range msgs {
-		job, err := decodeJob(m.Body)
+		job, raw, err := decodeJob(m.Body)
 		if err != nil {
 			log.Printf("msg %s: dropping undecodable message: %v", m.ID, err)
 			acks = append(acks, lease{LeaseID: m.LeaseID})
@@ -128,12 +128,19 @@ func pollOnce() (int, error) {
 			continue
 		}
 
-		if err := dispatch(slave, job); err != nil {
-			log.Printf("msg %s: %s@%.7s -> %s failed (attempt %d): %v", m.ID, job.Repo, job.SHA, slave, m.Attempts, err)
+		what := fmt.Sprintf("%s@%.7s job %q -> %s", job.Repo, job.SHA, job.Job, slave)
+		retry, err := dispatch(slave, raw)
+		if err != nil && retry {
+			log.Printf("msg %s: %s failed (attempt %d), retrying: %v", m.ID, what, m.Attempts, err)
 			retries = append(retries, lease{LeaseID: m.LeaseID, DelaySeconds: cfg.RetryDelaySeconds})
 			continue
 		}
-		log.Printf("msg %s: %s@%.7s -> %s ok", m.ID, job.Repo, job.SHA, slave)
+		if err != nil {
+			log.Printf("msg %s: %s refused, dropping: %v", m.ID, what, err)
+			acks = append(acks, lease{LeaseID: m.LeaseID})
+			continue
+		}
+		log.Printf("msg %s: %s ok", m.ID, what)
 		acks = append(acks, lease{LeaseID: m.LeaseID})
 	}
 
@@ -146,36 +153,40 @@ func pollOnce() (int, error) {
 
 // decodeJob parses a message body. The worker sends plain-text JSON, but we
 // also accept base64 (what Cloudflare uses for "json"/"bytes" content types).
-func decodeJob(body string) (Job, error) {
+// It returns the parsed fields and the raw JSON.
+func decodeJob(body string) (Job, []byte, error) {
 	var job Job
-	if err := json.Unmarshal([]byte(body), &job); err != nil {
-		raw, b64err := base64.StdEncoding.DecodeString(body)
+	raw := []byte(body)
+	if err := json.Unmarshal(raw, &job); err != nil {
+		var b64err error
+		raw, b64err = base64.StdEncoding.DecodeString(body)
 		if b64err != nil {
-			return job, err
+			return job, nil, err
 		}
 		if err := json.Unmarshal(raw, &job); err != nil {
-			return job, err
+			return job, nil, err
 		}
 	}
 	if job.Repo == "" {
-		return job, fmt.Errorf("missing repo")
+		return job, nil, fmt.Errorf("missing repo")
 	}
-	return job, nil
+	return job, raw, nil
 }
 
-// dispatch asks the slave to start a runner for the job.
-func dispatch(slaveURL string, job Job) error {
-	body, _ := json.Marshal(job)
-	resp, err := client.Post(slaveURL+"/run", "application/json", bytes.NewReader(body))
+// dispatch asks the slave to start a runner for the job. retry is true when
+// trying again later may help (network error, 5xx such as "slots busy");
+// a 4xx means the slave will never take this job.
+func dispatch(slaveURL string, job []byte) (retry bool, err error) {
+	resp, err := client.Post(slaveURL+"/run", "application/json", bytes.NewReader(job))
 	if err != nil {
-		return err
+		return true, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("slave returned %s: %s", resp.Status, bytes.TrimSpace(msg))
+		return resp.StatusCode >= 500, fmt.Errorf("slave returned %s: %s", resp.Status, bytes.TrimSpace(msg))
 	}
-	return nil
+	return false, nil
 }
 
 // cfAPI POSTs to the Cloudflare Queues API.

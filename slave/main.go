@@ -1,5 +1,5 @@
 // slave listens for jobs from the master and starts an ephemeral (JIT)
-// GitHub Actions runner for each one. Each runner gets its own folder, copied
+// GitHub Actions runner for each queued GitHub job. Each runner gets its own folder, copied
 // from a template install, takes exactly one job and exits; the folder is then
 // deleted.
 package main
@@ -37,11 +37,17 @@ type Config struct {
 	JobTimeoutMinutes int      `json:"job_timeout_minutes"`
 }
 
+// Job is one queued GitHub job, as sent by the worker (via the master).
 type Job struct {
-	Repo     string `json:"repo"`
-	Ref      string `json:"ref"`
-	SHA      string `json:"sha"`
-	Delivery string `json:"delivery"`
+	Repo     string   `json:"repo"`
+	JobID    int64    `json:"job_id"`
+	RunID    int64    `json:"run_id"`
+	Workflow string   `json:"workflow"`
+	Job      string   `json:"job"`
+	Branch   string   `json:"branch"`
+	SHA      string   `json:"sha"`
+	Labels   []string `json:"labels"`
+	Delivery string   `json:"delivery"`
 }
 
 var (
@@ -49,12 +55,22 @@ var (
 	slots     chan struct{} // one entry per running runner
 	client    = &http.Client{Timeout: 30 * time.Second}
 	repoRegex = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`) // "owner/name"
-	refRegex  = regexp.MustCompile(`^refs/heads/[A-Za-z0-9_./-]+$`)   // "refs/heads/master"
+	selfPath  string                                                  // this binary, called by the job-started hook
 )
 
 func main() {
 	configPath := flag.String("config", "ci-slave.json", "path to config file")
+	checkRepo := flag.String("check-job", "", "internal: run by the job-started hook")
 	flag.Parse()
+	if *checkRepo != "" {
+		os.Exit(checkJob(*checkRepo))
+	}
+
+	exe, err := os.Executable()
+	if err != nil || strings.ContainsRune(exe, '\'') {
+		log.Fatalf("cannot find own path for the job-started hook: %q %v", exe, err)
+	}
+	selfPath = exe
 
 	data, err := os.ReadFile(*configPath)
 	if err != nil {
@@ -111,8 +127,13 @@ func main() {
 
 func handleRun(w http.ResponseWriter, r *http.Request) {
 	var job Job
-	if err := json.NewDecoder(r.Body).Decode(&job); err != nil || !validRepo(job.Repo) || !refRegex.MatchString(job.Ref) {
+	if err := json.NewDecoder(r.Body).Decode(&job); err != nil || !validRepo(job.Repo) {
 		http.Error(w, "bad job", http.StatusBadRequest)
+		return
+	}
+	// A runner whose labels don't cover the job's runs-on would never get it.
+	if missing := missingLabels(job.Labels); len(missing) > 0 {
+		http.Error(w, fmt.Sprintf("labels %v not served here (have %v)", missing, cfg.Labels), http.StatusUnprocessableEntity)
 		return
 	}
 
@@ -147,7 +168,7 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	log.Printf("%s@%.7s: starting runner %s in %s", job.Repo, job.SHA, name, dir)
+	log.Printf("%s@%.7s job %q (%s): starting runner %s in %s", job.Repo, job.SHA, job.Job, job.Branch, name, dir)
 	go func() {
 		defer func() { <-slots }()
 		runRunner(dir, jitConfig)
@@ -157,7 +178,7 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 		if err := os.RemoveAll(dir); err != nil {
 			log.Printf("remove %s: %v (did a job container run as root? use `options: --user <ci uid>`)", dir, err)
 		}
-		log.Printf("%s@%.7s: runner %s finished, removed %s", job.Repo, job.SHA, name, dir)
+		log.Printf("%s@%.7s job %q: runner %s finished, removed %s", job.Repo, job.SHA, job.Job, name, dir)
 	}()
 
 	w.WriteHeader(http.StatusAccepted)
@@ -180,31 +201,84 @@ func createRunnerDir(dir string, job Job) error {
 	if err != nil {
 		return fmt.Errorf("cp: %v: %s", err, bytes.TrimSpace(out))
 	}
-	// handleRun checked repo and ref against strict regexes, so they can't break the quoting.
-	hook := fmt.Sprintf(hookScript, job.Repo, job.Ref)
+	// handleRun checked repo against a strict regex, and main checked selfPath,
+	// so neither can break the quoting.
+	hook := fmt.Sprintf("#!/bin/bash\n# Written by ci-slave. Non-zero exit = job refused.\nexec '%s' -check-job '%s'\n", selfPath, job.Repo)
 	return os.WriteFile(filepath.Join(dir, hookFile), []byte(hook), 0o755)
 }
 
 // hookFile is run by the runner on this host after GitHub assigns it a job,
-// before any step of that job runs (ACTIONS_RUNNER_HOOK_JOB_STARTED). If it
-// exits non-zero, GitHub marks the job failed and nothing from it runs.
-//
-// It only lets through the job this runner was started for: a push to the
-// default branch of the repo. So a fork's pull request (or any other event)
-// that lands on an idle runner is refused, with no repo settings needed.
+// before any step of that job runs (ACTIONS_RUNNER_HOOK_JOB_STARTED). It calls
+// this binary with -check-job; a non-zero exit makes GitHub mark the job
+// failed, and nothing from it runs. The script lives on this host, so a
+// workflow can't change it.
 const hookFile = "ember-job-started.sh"
 
-const hookScript = `#!/bin/bash
-# Written by ci-slave for one job. Runs before the job; non-zero = job refused.
-want_repo='%s'
-want_ref='%s'
-if [ "$GITHUB_EVENT_NAME" != "push" ] || [ "$GITHUB_REPOSITORY" != "$want_repo" ] || [ "$GITHUB_REF" != "$want_ref" ]; then
-  echo "ember: refused job: event=$GITHUB_EVENT_NAME repo=$GITHUB_REPOSITORY ref=$GITHUB_REF"
-  echo "ember: this runner only runs pushes to $want_ref of $want_repo"
-  exit 1
-fi
-echo "ember: job allowed: push to $want_ref of $want_repo"
-`
+// checkJob decides whether the job the runner got may run. Allowed:
+//   - push and workflow_dispatch (only people with write access can do those)
+//   - pull_request from a branch of this repo (not from a fork)
+//
+// Everything else is refused: fork pull requests, pull_request_target, ...
+// It reads what GitHub's runner sets for the job, and returns the exit code.
+func checkJob(repo string) int {
+	event := os.Getenv("GITHUB_EVENT_NAME")
+	jobRepo := os.Getenv("GITHUB_REPOSITORY")
+	refused := ""
+	switch {
+	case !strings.EqualFold(jobRepo, repo):
+		refused = "job is for another repo"
+	case event == "push" || event == "workflow_dispatch":
+	case event == "pull_request":
+		var p struct {
+			PullRequest struct {
+				Head struct {
+					Repo *struct {
+						FullName string `json:"full_name"`
+					} `json:"repo"`
+				} `json:"head"`
+			} `json:"pull_request"`
+		}
+		data, err := os.ReadFile(os.Getenv("GITHUB_EVENT_PATH"))
+		if err == nil {
+			err = json.Unmarshal(data, &p)
+		}
+		head := p.PullRequest.Head.Repo
+		switch {
+		case err != nil:
+			refused = "cannot read event payload: " + err.Error()
+		case head == nil || !strings.EqualFold(head.FullName, repo):
+			refused = "pull request comes from a fork"
+		}
+	default:
+		refused = "event " + event + " is not allowed"
+	}
+
+	desc := fmt.Sprintf("event=%s repo=%s ref=%s", event, jobRepo, os.Getenv("GITHUB_REF"))
+	if refused != "" {
+		fmt.Printf("ember: refused job (%s): %s\n", desc, refused)
+		return 1
+	}
+	fmt.Printf("ember: job allowed (%s)\n", desc)
+	return 0
+}
+
+// missingLabels returns the job labels this slave's runners don't have.
+// GitHub compares labels case-insensitively.
+func missingLabels(jobLabels []string) []string {
+	var missing []string
+	for _, l := range jobLabels {
+		found := false
+		for _, have := range cfg.Labels {
+			if strings.EqualFold(l, have) {
+				found = true
+			}
+		}
+		if !found {
+			missing = append(missing, l)
+		}
+	}
+	return missing
+}
 
 // cleanupLeftovers removes runner folders left behind by a previous slave
 // process (e.g. after a crash or reboot).
