@@ -64,8 +64,9 @@ async function handle(request, env, info, reply) {
   info.ref = payload.ref;
   info.sha = payload.after;
 
-  const branch = payload.repository.default_branch;
-  if (payload.ref !== `refs/heads/${branch}` || payload.deleted) {
+  // Any branch of this repo. Forks never reach us: their pushes go to the
+  // fork's own webhooks. Tags and branch deletions are ignored.
+  if (!payload.ref || !payload.ref.startsWith("refs/heads/") || payload.deleted) {
     return reply(202, `ignored ref: ${payload.ref}`);
   }
 

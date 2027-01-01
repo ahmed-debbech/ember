@@ -49,6 +49,7 @@ var (
 	slots     chan struct{} // one entry per running runner
 	client    = &http.Client{Timeout: 30 * time.Second}
 	repoRegex = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`) // "owner/name"
+	refRegex  = regexp.MustCompile(`^refs/heads/[A-Za-z0-9_./-]+$`)   // "refs/heads/master"
 )
 
 func main() {
@@ -110,7 +111,7 @@ func main() {
 
 func handleRun(w http.ResponseWriter, r *http.Request) {
 	var job Job
-	if err := json.NewDecoder(r.Body).Decode(&job); err != nil || !validRepo(job.Repo) {
+	if err := json.NewDecoder(r.Body).Decode(&job); err != nil || !validRepo(job.Repo) || !refRegex.MatchString(job.Ref) {
 		http.Error(w, "bad job", http.StatusBadRequest)
 		return
 	}
@@ -128,7 +129,7 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Join(cfg.RunnersDir, strings.ReplaceAll(job.Repo, "/", "-")+"-"+id)
 	name := "local-runner-" + id // runner name shown in GitHub
 
-	if err := createRunnerDir(dir); err != nil {
+	if err := createRunnerDir(dir, job); err != nil {
 		os.RemoveAll(dir)
 		<-slots
 		log.Printf("%s: create runner dir: %v", job.Repo, err)
@@ -168,7 +169,7 @@ const markerFile = ".ci-slave"
 
 // createRunnerDir copies the runner template into a new folder.
 // --reflink=auto makes the copy near-instant on btrfs/xfs.
-func createRunnerDir(dir string) error {
+func createRunnerDir(dir string, job Job) error {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
@@ -179,8 +180,31 @@ func createRunnerDir(dir string) error {
 	if err != nil {
 		return fmt.Errorf("cp: %v: %s", err, bytes.TrimSpace(out))
 	}
-	return nil
+	// handleRun checked repo and ref against strict regexes, so they can't break the quoting.
+	hook := fmt.Sprintf(hookScript, job.Repo, job.Ref)
+	return os.WriteFile(filepath.Join(dir, hookFile), []byte(hook), 0o755)
 }
+
+// hookFile is run by the runner on this host after GitHub assigns it a job,
+// before any step of that job runs (ACTIONS_RUNNER_HOOK_JOB_STARTED). If it
+// exits non-zero, GitHub marks the job failed and nothing from it runs.
+//
+// It only lets through the job this runner was started for: a push to the
+// default branch of the repo. So a fork's pull request (or any other event)
+// that lands on an idle runner is refused, with no repo settings needed.
+const hookFile = "ember-job-started.sh"
+
+const hookScript = `#!/bin/bash
+# Written by ci-slave for one job. Runs before the job; non-zero = job refused.
+want_repo='%s'
+want_ref='%s'
+if [ "$GITHUB_EVENT_NAME" != "push" ] || [ "$GITHUB_REPOSITORY" != "$want_repo" ] || [ "$GITHUB_REF" != "$want_ref" ]; then
+  echo "ember: refused job: event=$GITHUB_EVENT_NAME repo=$GITHUB_REPOSITORY ref=$GITHUB_REF"
+  echo "ember: this runner only runs pushes to $want_ref of $want_repo"
+  exit 1
+fi
+echo "ember: job allowed: push to $want_ref of $want_repo"
+`
 
 // cleanupLeftovers removes runner folders left behind by a previous slave
 // process (e.g. after a crash or reboot).
@@ -211,6 +235,7 @@ func validRepo(repo string) bool {
 func runRunner(dir, jitConfig string) {
 	cmd := exec.Command(filepath.Join(dir, "run.sh"), "--jitconfig", jitConfig)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "ACTIONS_RUNNER_HOOK_JOB_STARTED="+filepath.Join(dir, hookFile))
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	// Own process group so we can kill run.sh and its children on timeout.

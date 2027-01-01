@@ -9,7 +9,7 @@
   A push sends a spark through the cloud; a one-job runner lights up on your hardware, then goes out.
 </p>
 
-A push to a repo's default branch triggers a GitHub webhook. A Cloudflare Worker turns it into a queue message. A **master** on your network pulls the message and asks the right **slave** to start a one-job GitHub runner.
+A push to any branch of a repo triggers a GitHub webhook. A Cloudflare Worker turns it into a queue message. A **master** on your network pulls the message and asks the right **slave** to start a one-job GitHub runner.
 
 ```
 GitHub ──push webhook──▶ Cloudflare Worker ──▶ Cloudflare Queue
@@ -35,7 +35,7 @@ Run `make build` to get `bin/ci-master` and `bin/ci-slave`. Both are static Go b
 
 ## How it works
 
-1. **Worker:** verifies `X-Hub-Signature-256` and ignores everything except pushes to the default branch. For those it enqueues `{repo, ref, sha, delivery}`.
+1. **Worker:** verifies `X-Hub-Signature-256` and ignores everything except pushes to branches (no tags, no deletions). For those it enqueues `{repo, ref, sha, delivery}`.
 2. **Master:** pulls messages and looks up the slave for `repo` in `ci-master.json`, then `POST`s the job to the slave's `/run`.
    * **2xx:** the message is acked (done).
    * **Error or 503:** the message is retried 30 s later, up to 20 times.
@@ -151,7 +151,7 @@ on:
 
 jobs:
   build:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push'
     runs-on: [self-hosted]
     container:
       image: golang:1.24
@@ -165,24 +165,23 @@ jobs:
 * **Images:** prefer Debian- or Ubuntu-based ones. Put extra tools in your own image rather than `apt-get` during the job.
 * **Jobs that run Docker themselves** (`docker build`, deploys): leave out `container:`, so they use the host's Docker.
 
-## Security: master only, no forks
+## Security: your own pushes only, no forks
 
-The Worker only queues pushes to the default branch, and pushes to forks never reach your webhook. The risk is a **fork pull request**: it can bring its own workflow with `runs-on: [self-hosted]`, and grab a runner that is idle, waiting for a job.
+Nothing needs configuring on the GitHub repos. Two checks keep runners to pushes to your own repo's branches:
 
-1. **Prefer private repos.** Forks are then limited to people with access, and fork PR workflows are off by default. Keep *Settings → Actions → General → "Run workflows from fork pull requests"* unchecked.
-2. **Public repos:** set *Settings → Actions → General → Approval for running fork pull request workflows* to **"Require approval for all external contributors"**, and read the change before you approve.
-3. **Protect `master`** with a ruleset: pull request with review required, no force pushes. Only reviewed code reaches the one branch that starts runners.
-4. **The `if:` guard** in the workflow above stops mistakes (e.g. someone adding a `pull_request:` trigger). It doesn't stop an attacker, who can edit it in their PR.
-5. **Keep `job_timeout_minutes` low**, so idle runners don't wait long.
+1. **The Worker** only queues signed pushes to branches. Pushes to forks go to the fork's own webhooks, never yours.
+2. **The slave** writes a small job-started hook into every runner folder (`ember-job-started.sh`). GitHub's runner runs it on the host after a job is assigned, before any step. The hook refuses the job unless it's a `push` to the same repo and branch the runner was started for. A refused job is marked failed, and none of its steps run.
 
-1 or 2, plus 3, is what actually protects you.
+So a fork's pull request that lands on an idle runner fails at *Set up job*, whatever its workflow says. So do `pull_request_target`, manual runs, and jobs from a different branch than the runner was started for.
+
+Optional extras: a ruleset on `master` (so only reviewed code reaches it) and the `if:` guard above (catches mistakes like a `pull_request:` trigger).
 
 ## Limitations
 
 * **One runner per push.** A runner takes one job, so a push that starts several jobs (`needs:`, a matrix, or several workflows) runs only the first. The fix is to enqueue GitHub's `workflow_job` (queued) event instead of `push`; only `worker.js` would change.
-* **Idle runners.** If a push starts no matching job, its runner idles until `job_timeout_minutes`.
+* **Idle runners.** Every branch push starts a runner. If the push starts no matching job (e.g. the workflow has `branches: [master]` and you pushed `feature-x`), its runner idles until `job_timeout_minutes`, holding a slot. If another job (e.g. a fork PR) takes it and gets refused, the push's own job waits for a runner that never comes; push again (a re-run from the Actions tab starts no runner).
 * **No cache between jobs** other than the Docker images on the host.
-* **Trusted repos only.** `ci` is in the `docker` group, which is effectively root on the host. See [Security](#security-master-only-no-forks).
+* **Trusted repos only.** `ci` is in the `docker` group, which is effectively root on the host. See [Security](#security-your-own-pushes-only-no-forks).
 * **No auth between master and slave.** Keep port 8080 on a private network.
 
 ## Logs
